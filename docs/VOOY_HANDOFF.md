@@ -72,8 +72,9 @@ vooy 계정의 커넥터 목록(`api.vooy.com/v1/connectors`)에서 확인한 �
 | 정리본 | "🚕 … — Swing Taxi로 부를까요? (task_id …)"처럼 실행 제안을 넣는다 | ✅ |
 | 승인 | `approve_task(task_id)` → 위 handoff를 돌려준다 (택시 출발지·배달지·검색 기준에 엄마 주소를 채운다) | ✅ |
 | 보고 | `report_task(task_id, success, provider, amount, reference, details, message_to_mom)` → 상태 저장, 엄마께 문자 | ✅ |
-| 구매 | 이미 있는 `approve_order` handoff에 `connector`(market-kurly/danawa 등)를 추가한다 | 쇼핑몰 링크만 |
-| 기억 규칙 | 처음 연결할 때 "엄마 관련 부탁·통화·주문은 don't call Mama에 작업을 맡겨 처리"를 Vooy 기억에 남긴다 | 없음 |
+| 구매 | `approve_order` handoff에 `connector`를 넣는다. 식품·생활용품은 마켓컬리, 가전·건강식품은 다나와. 자녀가 지정한 상품 링크가 있으면 링크가 1순위 | ✅ |
+| 목록에 없는 물건 | 카탈로그에 없으면 '못 찾음'으로 끝내지 않고 자녀 확인 뒤 커넥터에 맡긴다(최대 금액 = 1회 한도). 받아쓰기 오타는 비슷한 이름으로 찾는다 | ✅ |
+| 기억 규칙 | 처음 연결할 때 "엄마 관련 부탁·통화·주문은 don't call Mama에 작업을 맡겨 처리"를 Vooy 기억에 남긴다 | MCP 안내문에 넣음 (Vooy가 실제로 저장하는지는 확인 필요) |
 
 ## 5. 테스트 순서
 

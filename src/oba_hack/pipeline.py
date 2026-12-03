@@ -236,6 +236,19 @@ def _make_order(call: dict, req: dict, scam_signals: list[str], prep: dict | Non
         "id": oid, "call_id": call["id"], "family_id": fid, "caller": caller, "request": req, "created_at": now(),
         "timeline": [], "receipt": None, "attempts": [], "ship_to": _ship_to(call),
     }
+    if not candidates and policy.get(fid).get("payment_executor") == "vooy":
+        # 우리 목록에 없는 물건: Vooy가 커넥터(마켓컬리·다나와 …)로 실제 쇼핑몰에서 찾아 산다. 가격을 모르니 늘 자녀 확인을 받는다.
+        cap = int(req.get("budget_krw") or policy.get(fid)["max_per_order"])
+        pick = catalog.open_product(req.get("item") or "", req.get("detail") or "", cap)
+        service = catalog.purchase_connector(pick)["service"]
+        order.update(status="awaiting_approval", product=pick, alternatives=[], quantity=max(1, int(req.get("quantity") or 1)),
+                     total=cap, decision="ask",
+                     decision_reason=f"목록에 없는 물건이라 Vooy가 {service}에서 찾아 최대 {won(cap)} 안에서 사요.")
+        _tl(order, f"‘{req.get('item')}’ 목록에 없음 → {service}에서 찾기 (최대 {won(cap)})")
+        store.put("order", oid, order)
+        store.log("push_to_child", oid, f"{josa(caller, '이', '가')} “{req.get('evidence', '')}”라고 하셨어요. "
+                                        f"{josa(req.get('item') or '물건', '을', '를')} {service}에서 찾아 살까요? (최대 {won(cap)})")
+        return order
     if not candidates:
         order.update(status="not_found", product=None, alternatives=[], quantity=req.get("quantity", 1), total=0,
                      decision="ask", decision_reason="카탈로그에서 맞는 상품을 못 찾았어요.")
@@ -322,7 +335,9 @@ def _report_to_mom(call: dict, orders: list[dict]) -> None:
         names = ", ".join(f"{o['product']['name']}" for o in paid)
         parts.append(f"{call['caller']}, 말씀하신 {names} 주문했어요. {paid[0]['product']['delivery']} 예정이에요.")
     if pending:
-        parts.append(f"{josa(', '.join(o['request'].get('item', '') for o in pending), '은', '는')} 제가 확인하고 주문할게요.")
+        # 받아쓰기 오타("콘도르이친") 대신 찾은 상품의 품목 이름으로 말한다
+        names = [((o.get("product") or {}).get("keywords") or [o["request"].get("item", "")])[0] for o in pending]
+        parts.append(f"{josa(', '.join(names), '은', '는')} 제가 확인하고 주문할게요.")
     store.log("sms_to_mom", call["id"], " ".join(parts))
 
 

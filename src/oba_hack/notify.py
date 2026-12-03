@@ -82,6 +82,10 @@ def make_digest(call: dict, orders: list[dict]) -> dict | None:
         lines.append("🛒 늘 사던 소액이라 바로 주문할게요: " + ", ".join(
             f"{o['product']['name']} {won(o['total'])}" for o in ready))
     for o in ask:
+        if o["product"].get("open"):
+            lines.append(f"🔍 목록에 없는 물건: ‘{o['request'].get('item')}’ ×{o['quantity']} — {label} 말씀 "
+                         f"“{o['request'].get('evidence', '')}” ({o['decision_reason']})")
+            continue
         why = (o.get("ai_pick") or {}).get("reason")
         if why:
             o = {**o, "decision_reason": f"{o['decision_reason']} 추천 이유: {why}"}
