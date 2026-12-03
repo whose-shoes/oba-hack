@@ -18,7 +18,7 @@ from typing import Any
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import ToolAnnotations
 
-from . import account, catalog, family, notify, pipeline, policy, ratelimit, samples, store, tasks, telco
+from . import account, catalog, extract, family, notify, pipeline, policy, ratelimit, samples, store, tasks, telco
 from .config import demo_mode, josa
 
 INSTRUCTIONS = """don't call Mama: 엄마(부모님)와 자녀가 통화를 마치면 엄마의 부탁을 정리해 주문까지 돕는 서비스입니다.
@@ -271,7 +271,7 @@ def list_parent_requests(include_done: bool = False, ctx: Context | None = None)
             lines.append(f"🔎 ‘{o['request'].get('item')}’ 상품을 못 찾았어요. 어떤 걸 원하시는지 알려 주세요.")
         else:
             lines.append(f"🟡 {o['product']['name']} ×{o['quantity']} {won(o['total'])} — "
-                         f"{o['caller']} 말씀 “{o['request'].get('evidence', '')}” ({o['decision_reason']})")
+                         f"{extract.said(o['caller'], o['request'].get('evidence', ''))} ({o['decision_reason']})")
     lines += [f"🛒 바로 주문할 것: {o['product']['name']} {won(o['total'])}" + (" (승인됨, 결제 결과 대기)" if o["status"] == "authorized" else "")
               for o in ready]
     lines += [f"✅ 주문함: {o['product']['name']} {won(o['total'])}" for o in paid]

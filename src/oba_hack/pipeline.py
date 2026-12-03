@@ -226,6 +226,13 @@ def _prepare_all(call: dict, reqs: list[dict]) -> list[dict]:
         return [f.result() for f in futures]
 
 
+def _heard(caller: str, req: dict) -> str:
+    ev = req.get("evidence", "")
+    if extract.PROMISE.search(ev):
+        return f"통화에서 “{ev}”라고 약속하셨어요."
+    return f"{josa(caller, '이', '가')} “{ev}”라고 하셨어요."
+
+
 def _make_order(call: dict, req: dict, scam_signals: list[str], prep: dict | None = None) -> dict:
     caller = call["caller"]
     oid = f"o-{uuid.uuid4().hex[:8]}"
@@ -246,7 +253,7 @@ def _make_order(call: dict, req: dict, scam_signals: list[str], prep: dict | Non
                      decision_reason=f"목록에 없는 물건이라 Vooy가 {service}에서 찾아 최대 {won(cap)} 안에서 사요.")
         _tl(order, f"‘{req.get('item')}’ 목록에 없음 → {service}에서 찾기 (최대 {won(cap)})")
         store.put("order", oid, order)
-        store.log("push_to_child", oid, f"{josa(caller, '이', '가')} “{req.get('evidence', '')}”라고 하셨어요. "
+        store.log("push_to_child", oid, f"{_heard(caller, req)} "
                                         f"{josa(req.get('item') or '물건', '을', '를')} {service}에서 찾아 살까요? (최대 {won(cap)})")
         return order
     if not candidates:
@@ -288,7 +295,7 @@ def _make_order(call: dict, req: dict, scam_signals: list[str], prep: dict | Non
     elif decision == "ask":
         order["status"] = "awaiting_approval"
         store.log("push_to_child", oid,
-                  f"{josa(caller, '이', '가')} “{req.get('evidence', '')}”라고 하셨어요. {pick['name']} x{qty} {won(total)} 결제할까요? ({reason})")
+                  f"{_heard(caller, req)} {pick['name']} x{qty} {won(total)} 결제할까요? ({reason})")
     else:
         order["status"] = "blocked"
         store.log("push_to_child", oid, f"🚫 결제 차단: {pick['name']} — {reason}")

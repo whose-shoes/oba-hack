@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import httpx
 
 from . import catalog, store
+from . import extract as _extract
 from . import tasks as _tasks
 from .config import josa
 
@@ -83,14 +84,14 @@ def make_digest(call: dict, orders: list[dict]) -> dict | None:
             f"{o['product']['name']} {won(o['total'])}" for o in ready))
     for o in ask:
         if o["product"].get("open"):
-            lines.append(f"🔍 목록에 없는 물건: ‘{o['request'].get('item')}’ ×{o['quantity']} — {label} 말씀 "
-                         f"“{o['request'].get('evidence', '')}” ({o['decision_reason']})")
+            lines.append(f"🔍 목록에 없는 물건: ‘{o['request'].get('item')}’ ×{o['quantity']} — "
+                         f"{_extract.said(label, o['request'].get('evidence', ''))} ({o['decision_reason']})")
             continue
         why = (o.get("ai_pick") or {}).get("reason")
         if why:
             o = {**o, "decision_reason": f"{o['decision_reason']} 추천 이유: {why}"}
         lines.append(f"🟡 확인 필요: {o['product']['name']} ×{o['quantity']} {won(o['total'])} — "
-                     f"{label} 말씀 “{o['request'].get('evidence', '')}” ({o['decision_reason']})")
+                     f"{_extract.said(label, o['request'].get('evidence', ''))} ({o['decision_reason']})")
     for o in nf:
         lines.append(f"🔎 못 찾음: ‘{o['request'].get('item')}’ — 어떤 걸 원하시는지 알려 주세요.")
     for o in blocked:
