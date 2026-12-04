@@ -26,6 +26,26 @@ def test_extract_ignores_child_and_keeps_evidence():
     assert items["계란"]["quantity"] == 2
 
 
+def test_child_promise_is_handled_too():
+    """자녀가 "내가 사 줄게", "택시 불러 줄게"라고 약속한 것도 don't call Mama가 처리할 일이다."""
+    r = extract.rule_extract("나: 엄마 휴지 다 썼지? 휴지 내가 사줄게.\n엄마: 응 고마워.\n"
+                             "나: 목요일 병원 갈 때 택시도 내가 불러줄게.\n나: 어제 계란 샀다며?")
+    assert [q["item"] for q in r["requests"]] == ["휴지"]
+    assert "휴지" in r["requests"][0]["evidence"]
+    assert any("택시" in t for t in r["other_tasks"])
+
+
+def test_child_promise_reaches_an_order(client):
+    c, _ = client
+    login(c)
+    c.post("/api/calls", json={"transcript": "엄마: 요즘 춥네.\n나: 그럼 전기요 내가 사줄게.\n엄마: 그래 고마워.", "caller": "엄마"})
+    st = c.get("/api/state").json()
+    assert [o["request"]["item"] for o in st["orders"]] == ["전기요"]
+    # 자녀가 한 약속을 엄마 말씀으로 적지 않는다
+    assert any("약속하셨어요" in e["text"] for e in st["events"] if e["kind"] == "push_to_child")
+    assert not any("엄마가 “그럼 전기요" in e["text"] for e in st["events"])
+
+
 def test_daily_call_auto_pays_known_items_and_asks_for_new(client):
     c, _ = client
     login(c)

@@ -53,7 +53,7 @@ def test_tools_are_listed_with_annotations(client):
     tools = {t.name: t for t in asyncio.run(run())}
     assert set(tools) == {"get_family_status", "setup_parent", "list_parent_requests", "get_new_parent_requests",
                           "approve_order", "checkout_order", "report_purchase", "reject_order", "cancel_order", "update_delegation",
-                          "setup_auto_check", "demo_parent_call"}
+                          "setup_auto_check", "demo_parent_call", "approve_task", "report_task"}
     assert tools["approve_order"].annotations.destructive_hint is True
     assert tools["list_parent_requests"].annotations.read_only_hint is True
     assert "결제해" in tools["approve_order"].description
@@ -183,11 +183,11 @@ def test_vooy_agent_executes_payment(client):
 
 
 def test_auto_check_is_requested_until_vooy_polls(client):
-    """폴링이 없으면 응답이 vooy에게 5분 반복 작업을 만들라고 안내하고, 폴링이 오면 안내가 사라진다."""
+    """폴링이 없으면 응답이 vooy에게 15분 반복 작업을 만들라고 안내하고, 폴링이 오면 안내가 사라진다."""
     (created,) = mcp(("setup_parent", {"parent_phone": MOM, "child_phone": CHILD}), fid="")
     assert created["created"]
     status_before, setup = mcp(("get_family_status", {}), ("setup_auto_check", {}))
-    assert status_before["auto_check_needed"] and status_before["auto_check"]["interval_minutes"] == 5
+    assert status_before["auto_check_needed"] and status_before["auto_check"]["interval_minutes"] == 15
     assert setup["already_on"] is False and "get_new_parent_requests" in setup["auto_check"]["instruction"]
     poll, after = mcp(("get_new_parent_requests", {}), ("get_family_status", {}))
     assert after["auto_check_on"] is True and "auto_check_needed" not in after
@@ -229,7 +229,7 @@ def test_vooy_buys_on_naver_and_reports_real_product(client):
                              "paid_amount": 54900, "order_number": "2026110712345",
                              "note": "보국 카본매트 전기요 싱글", "message_to_mom": "엄마, 전기요 주문했어! 모레 와~"}),
     )
-    assert ok["handoff"]["where"].startswith("네이버") and ok["handoff"]["max_amount"] == 59000
+    assert ok["handoff"]["connector"] == "danawa" and ok["handoff"]["max_amount"] == 59000
     assert done["ok"] and "보국 카본매트 전기요 싱글" in done["message"]
     order = next(o for o in c.get("/api/state").json()["orders"] if o["request"]["item"] == "전기요")
     assert order["product"]["name"] == "보국 카본매트 전기요 싱글" and order["total"] == 54900
@@ -244,14 +244,16 @@ def test_handoff_sends_naver_link(client):
     c.put("/api/policy", json={"payment_executor": "vooy", "vooy_checkout": "external"})
     c.post("/api/simulate/call-ended", json={"transcript": DAILY})
     (first,) = mcp(("approve_order", {"order_id": "전기요"}))
-    # 기본: 링크 없이 vooy가 네이버 스마트스토어에서 직접 찾아 산다
-    assert first["handoff"]["buy_here"] == "" and first["handoff"]["shop"] == "네이버 스마트스토어"
+    # 기본: 링크 없이 가전은 다나와 커넥터에 맡기고, 안 되면 네이버 스마트스토어에서 산다
+    assert first["handoff"]["buy_here"] == "" and first["handoff"]["connector"] == "danawa"
+    assert first["message"].startswith("다나와에 작업을 맡겨")
     assert "http" not in first["message"] and "네이버 스마트스토어에서" in first["message"]
     oid = first["order"]["order_id"]
     assert c.put(f"/api/orders/{oid}/link", json={"url": "https://evil.example/x"}).status_code == 400
     c.put(f"/api/orders/{oid}/link", json={"url": "https://smartstore.naver.com/shop/products/123"})
     (second,) = mcp(("approve_order", {"order_id": oid}))
     assert second["handoff"]["link_type"] == "product" and second["handoff"]["shop"] == "네이버 스마트스토어"
+    assert second["handoff"]["connector"] == "" and second["handoff"]["fallback"][0] == "danawa"
     assert "https://smartstore.naver.com/shop/products/123" in second["message"]
     c.put(f"/api/orders/{oid}/link", json={"url": "https://www.11st.co.kr/products/6891052001",
                                            "name": "종근당 콘드로이친 1200 플러스 60정 1박스", "price": 19710})
@@ -259,6 +261,21 @@ def test_handoff_sends_naver_link(client):
     assert third["handoff"]["shop"] == "11번가" and third["handoff"]["price_on_link"] == 19710
     assert third["message"].startswith("이 11번가 상품 링크에서 1개 구매하세요: https://www.11st.co.kr/products/6891052001")
     assert "실제 결제가 될 수 있으니" in third["message"]
+
+
+def test_groceries_are_handed_to_market_kurly(client):
+    """장보기(휴지·계란)는 마켓컬리 커넥터에 맡기는 승인서를 돌려준다. 돈이 나가므로 사용자 확인이 필요하다고 적는다."""
+    c, _ = client
+    fam = family.register("레오", CHILD, [{"label": "엄마", "phone": MOM, "address": "서울 강남구 강남대로 374"}])
+    c.headers["X-Account"] = fam["dashboard_token"]
+    c.put("/api/policy", json={"payment_executor": "vooy", "vooy_checkout": "external"})
+    c.post("/api/simulate/call-ended", json={"transcript": DAILY})
+    (ok,) = mcp(("approve_order", {"order_id": "계란"}))
+    h = ok["handoff"]
+    assert h["kind"] == "purchase" and h["connector"] == "market-kurly" and h["service"] == "마켓컬리"
+    assert h["limits"]["confirm_with_user"] is True and h["params"]["ship_to"] == "서울 강남구 강남대로 374"
+    assert h["fallback"][-1] == "네이버 스마트스토어"
+    assert ok["message"].startswith("마켓컬리에 작업을 맡겨") and "market-kurly" in ok["message"]
 
 
 def test_two_accounts_are_isolated(client):
@@ -291,3 +308,63 @@ def test_shared_url_only_onboards(client):
     assert status["set_up"] is False and status["shared_url"] is True
     assert poll["has_new"] is False and poll["notify_user"] is False and poll["need_personal_url"]
     assert listing["ok"] is False and listing["need_personal_url"]
+
+
+def test_misheard_item_name_still_matches_catalog():
+    """통화 받아쓰기 오타도 같은 품목으로 찾는다."""
+    from oba_hack import catalog
+
+    for heard in ("콘도르이친", "콘도로 이친"):
+        assert catalog.search(heard)[0]["name"].startswith("종근당"), heard
+    assert catalog.search("고무장갑") == [] and catalog.search("콘센트") == []  # 비슷하지 않은 말은 엮지 않는다
+
+
+def test_item_not_in_catalog_is_handed_to_a_vooy_connector(client, monkeypatch):
+    """우리 목록에 없는 물건(고무장갑)도 '못 찾음'으로 끝내지 않고, 자녀 확인 뒤 마켓컬리 커넥터에 맡긴다.
+    가격을 모르니 자동결제하지 않고, 테스트몰 계정이어도 테스트몰이 아니라 커넥터로 넘긴다."""
+    from oba_hack import llm
+
+    c, _ = client
+    fam = family.register("레오", CHILD, [{"label": "엄마", "phone": MOM, "address": "서울 강남구 강남대로 374"}])
+    c.headers["X-Account"] = fam["dashboard_token"]
+    c.put("/api/policy", json={"payment_executor": "vooy"})  # vooy_checkout은 기본(test_mall) 그대로
+
+    def fake(system, user, timeout=40.0, **kw):
+        if "쇼핑 비서" in system:
+            return None
+        return {"summary": "", "other_tasks": [], "scam_signals": [],
+                "requests": [{"item": "고무장갑", "detail": "중간 사이즈", "quantity": 2, "evidence": "고무장갑이 찢어졌어. 두 켤레만."}]}
+
+    monkeypatch.setattr(llm, "chat_json", fake)
+    c.post("/api/calls", json={"transcript": "고무장갑이 찢어졌어. 두 켤레만.", "caller": "엄마"})
+    (new,) = mcp(("get_new_parent_requests", {}), fid=fam["id"])
+    assert "🔍 목록에 없는 물건: ‘고무장갑’ ×2" in new["message"] and "마켓컬리" in new["message"]
+    order = next(o for o in c.get("/api/state").json()["orders"] if o["request"]["item"] == "고무장갑")
+    assert order["status"] == "awaiting_approval" and order["total"] == 100000
+
+    ok, done = mcp(
+        ("approve_order", {"order_id": "고무장갑"}),
+        ("report_purchase", {"order_id": "고무장갑", "success": True, "merchant": "마켓컬리", "paid_amount": 7800,
+                             "order_number": "K-1", "product_name": "마미손 고무장갑 중 2켤레"}),
+        fid=fam["id"],
+    )
+    h = ok["handoff"]
+    assert h["connector"] == "market-kurly" and h["params"]["quantity"] == 2 and h["limits"]["max_amount"] == 100000
+    assert "next_action" not in ok and "테스트몰로 결제하려면" not in ok["message"]
+    assert done["ok"]
+    order = next(o for o in c.get("/api/state").json()["orders"] if o["request"]["item"] == "고무장갑")
+    assert order["status"] == "paid" and order["product"]["name"] == "마미손 고무장갑 중 2켤레" and order["total"] == 7800
+
+
+def test_server_paid_account_still_asks_about_unknown_items(client, monkeypatch):
+    """서버가 결제하는 계정(에이닷)은 목록에 없는 물건을 살 수단이 없어 '못 찾음'으로 자녀에게 묻는다."""
+    from oba_hack import llm
+
+    c, _ = client
+    fam = family.register("레오", CHILD, [{"label": "엄마", "phone": MOM}])
+    c.headers["X-Account"] = fam["dashboard_token"]
+    monkeypatch.setattr(llm, "chat_json", lambda s, u, timeout=40.0, **kw: None if "쇼핑 비서" in s else
+                        {"summary": "", "requests": [{"item": "고무장갑", "detail": "", "quantity": 1, "evidence": "고무장갑"}]})
+    c.post("/api/calls", json={"transcript": "고무장갑 사줘", "caller": "엄마"})
+    order = next(o for o in c.get("/api/state").json()["orders"] if o["request"]["item"] == "고무장갑")
+    assert order["status"] == "not_found"
